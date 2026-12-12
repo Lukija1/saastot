@@ -84,6 +84,8 @@ h2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;le
 .hist .d{color:var(--muted);font-size:12px;margin-top:2px}
 .hist .x{background:none;border:0;color:var(--muted);font-size:18px;cursor:pointer;padding:0 0 0 8px}
 .big{font-size:28px;font-weight:700;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.dlbl{color:var(--muted);font-size:12px}
+.split b.pos{color:var(--pos)} .split b.neg{color:var(--neg)}
 .topbar{display:flex;justify-content:space-between;align-items:center}
 .iconbtn{background:transparent;border:0;color:var(--muted);padding:8px;margin:-8px -8px 0 0;cursor:pointer;border-radius:10px}
 .iconbtn svg{display:block}
@@ -136,7 +138,10 @@ function calc(){
       const pr=prices[priceKey(a)];
       const price=pr?Number(pr.price):NaN;
       const value=isFinite(price)?p.units*price:p.amount;
-      return {...a, units:p.units, invested:p.amount, price, priceDate:pr&&pr.date, value, gain:isFinite(price)?value-p.amount:null, list:p.list};
+      const prev=pr&&Number(pr.prevPrice);
+      const day=isFinite(price)&&prev>0&&p.units?p.units*(price-prev):null;
+      return {...a, units:p.units, invested:p.amount, price, priceDate:pr&&pr.date, value, gain:isFinite(price)?value-p.amount:null,
+        day, dayPct:day!=null?(price/prev-1)*100:null, list:p.list};
     }
     return {...a, value:p.amount, list:p.list};
   });
@@ -149,7 +154,10 @@ function render(){
   const bank=rows.filter(r=>r.kind!=='etf'), etf=rows.filter(r=>r.kind==='etf');
   const sb=bank.reduce((s,r)=>s+r.value,0), se=etf.reduce((s,r)=>s+r.value,0), tot=sb+se;
   $('#total').textContent=fmt.format(tot);
-  $('#split').innerHTML = rows.length ? `<span>Tilit <b>${fmt.format(sb)}</b></span><span>Rahastot <b>${fmt.format(se)}</b></span>` : '';
+  const dayRows=etf.filter(r=>r.day!=null), dayTot=dayRows.reduce((s,r)=>s+r.day,0);
+  const dayDates=[...new Set(dayRows.map(r=>r.priceDate))];
+  $('#split').innerHTML = rows.length ? `<span>Tilit <b>${fmt.format(sb)}</b></span><span>Rahastot <b>${fmt.format(se)}</b></span>`+
+    (dayRows.length?`<span>Päivämuutos${dayDates.length===1?' '+fdate(dayDates[0]).replace(/\d{4}$/,''):''} <b class="${dayTot>=0?'pos':'neg'}">${dayTot>=0?'+':''}${fmt.format(dayTot)}</b></span>`:'') : '';
   $('#bar').innerHTML = tot>0 ? `<span style="width:${sb/tot*100}%;background:var(--accent)"></span><span style="width:${se/tot*100}%;background:var(--etf)"></span>` : '';
   $('#bar').style.display = tot>0 ? 'flex':'none';
   let h='';
@@ -175,9 +183,10 @@ function cardEtf(r){
   const sub = isFinite(r.price)
     ? `${fmtN.format(r.units)} kpl × ${fmt.format(r.price)} · <span class="${old?'stale':''}">${fdate(r.priceDate)}</span>`
     : 'Kurssia ei vielä asetettu';
+  const d = r.day!=null ? `<div class="chg ${r.day>=0?'pos':'neg'}"><span class="dlbl">päivä</span> ${r.day>=0?'+':''}${fmt.format(r.day)} (${r.day>=0?'+':''}${fmtP.format(r.dayPct)}&nbsp;%)</div>` : '';
   const g = r.gain!=null ? `<div class="chg ${r.gain>=0?'pos':'neg'}">${r.gain>=0?'+':''}${fmt.format(r.gain)}${r.invested>0?` (${r.gain>=0?'+':''}${fmtP.format(r.gain/r.invested*100)}&nbsp;%)`:''}</div>` : '';
   return `<button class="card" data-acc="${r.id}"><div><div class="name"><span class="dot" style="background:var(--etf)"></span>${esc(r.name)}${r.ticker?` <span style="color:var(--muted);font-weight:500;font-size:13px">${esc(r.ticker)}</span>`:''}</div>
-  <div class="sub">${sub}</div></div><div><div class="val">${fmt.format(r.value)}</div>${g}</div></button>`;
+  <div class="sub">${sub}</div></div><div><div class="val">${fmt.format(r.value)}</div>${g}${d}</div></button>`;
 }
 
 /* ---------- sheets ---------- */
@@ -332,7 +341,8 @@ function refresh(){
   accounts=Object.entries(store.accounts).map(([id,a])=>({id,...a})).sort((x,y)=>(x.order||0)-(y.order||0));
   entries=Object.entries(store.entries).map(([id,e])=>({id,...e}));
   prices={...store.prices};
-  for(const k in remote){ const r=remote[k], l=prices[k]; if(r&&isFinite(r.price)&&(!l||(r.date||'')>(l.date||'')||((r.date||'')===(l.date||'')&&remoteAt>(l.at||0)))) prices[k]=r; }
+  for(const k in remote){ const r=remote[k], l=prices[k]; if(r&&isFinite(r.price)&&(!l||(r.date||'')>(l.date||'')||((r.date||'')===(l.date||'')&&remoteAt>(l.at||0)))) prices[k]=r;
+    else if(r&&l&&r.prevPrice&&!l.prevPrice&&(r.date||'')===(l.date||'')) prices[k]={...l,prevPrice:r.prevPrice,prevDate:r.prevDate}; }
   render(); renderBanner();
 }
 db={ collection(name){ return {
