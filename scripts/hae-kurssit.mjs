@@ -18,12 +18,24 @@ async function hae(symbol) {
       const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5d&interval=1d`;
       const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (saastot-kurssihaku)' } });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const meta = (await r.json())?.chart?.result?.[0]?.meta;
+      const result = (await r.json())?.chart?.result?.[0];
+      const meta = result?.meta;
       const price = Number(meta?.regularMarketPrice);
       if (!meta || !isFinite(price) || price <= 0) throw new Error('kurssi puuttuu vastauksesta');
       if (meta.currency && meta.currency !== 'EUR') throw new Error(`väärä valuutta ${meta.currency}`);
       const date = new Date((meta.regularMarketTime || Date.now() / 1000) * 1000).toISOString().slice(0, 10);
-      return { price: Math.round(price * 10000) / 10000, date, source: 'Xetra (Yahoo Finance)' };
+      // Edellinen päätöskurssi: viimeisin päivä ennen tämän kurssin päivää.
+      let prevPrice, prevDate;
+      const ts = result?.timestamp || [], closes = result?.indicators?.quote?.[0]?.close || [];
+      for (let i = 0; i < ts.length; i++) {
+        const d = new Date(ts[i] * 1000).toISOString().slice(0, 10), c = Number(closes[i]);
+        if (d < date && closes[i] != null && isFinite(c) && c > 0) { prevPrice = c; prevDate = d; }
+      }
+      const pyor = x => Math.round(x * 10000) / 10000;
+      const tulos = { price: pyor(price), date, source: 'Xetra (Yahoo Finance)' };
+      // Päivämuutos tallennetaan vain, jos se on uskottava (alle 15 %).
+      if (prevPrice && Math.abs(price / prevPrice - 1) < 0.15) { tulos.prevPrice = pyor(prevPrice); tulos.prevDate = prevDate; }
+      return tulos;
     } catch (e) { viimeisinVirhe = e; }
   }
   throw viimeisinVirhe;
