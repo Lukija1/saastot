@@ -1,19 +1,19 @@
 {
-  "updated": "2026-12-12T18:10:25.220Z",
+  "updated": "2026-12-14T18:04:54.946Z",
   "prices": {
     "IUSQ": {
-      "price": 105.68,
-      "date": "2026-12-11",
+      "price": 105.34,
+      "date": "2026-12-14",
       "source": "Xetra (Yahoo Finance)",
-      "prevPrice": 105.9,
-      "prevDate": "2026-12-10"
+      "prevPrice": 105.68,
+      "prevDate": "2026-12-11"
     },
     "SPYI": {
-      "price": 11.366,
-      "date": "2026-12-11",
+      "price": 11.322,
+      "date": "2026-12-14",
       "source": "Xetra (Yahoo Finance)",
-      "prevPrice": 11.38,
-      "prevDate": "2026-12-10"
+      "prevPrice": 11.366,
+      "prevDate": "2026-12-11"
     }
   }
 }
