@@ -80,7 +80,7 @@ h2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;le
 .actions .btn{flex:1}
 .formerr{color:var(--neg);font-size:14px;min-height:1em;margin:4px 0 8px}
 .hist{margin:16px 0 8px;border-top:1px solid var(--line)}
-.hist div{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+.hist>div{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
 .hist .d{color:var(--muted);font-size:12px;margin-top:2px}
 .hist .x{background:none;border:0;color:var(--muted);font-size:18px;cursor:pointer;padding:0 0 0 8px}
 .big{font-size:28px;font-weight:700;margin:6px 0 2px;font-variant-numeric:tabular-nums}
@@ -157,17 +157,17 @@ function render(){
   $('#total').textContent=fmt.format(tot);
   const dayRows=etf.filter(r=>r.day!=null), dayTot=dayRows.reduce((s,r)=>s+r.day,0);
   const dayDates=[...new Set(dayRows.map(r=>r.priceDate))];
-  $('#split').innerHTML = rows.length ? `<span>Tilit <b>${fmt.format(sb)}</b></span>${cash.length?`<span>Käteinen <b>${fmt.format(sc)}</b></span>`:''}<span>Rahastot <b>${fmt.format(se)}</b></span>`+
+  $('#split').innerHTML = rows.length ? `<span>Tilit <b>${fmt.format(sb)}</b></span><span>Rahastot <b>${fmt.format(se)}</b></span>${cash.length?`<span>Käteinen <b>${fmt.format(sc)}</b></span>`:''}`+
     (dayRows.length?`<span>Päivämuutos${dayDates.length===1?' '+fdate(dayDates[0]).replace(/\d{4}$/,''):''} <b class="${dayTot>=0?'pos':'neg'}">${dayTot>=0?'+':''}${fmt.format(dayTot)}</b></span>`:'') : '';
-  $('#bar').innerHTML = tot>0 ? `<span style="width:${sb/tot*100}%;background:var(--accent)"></span><span style="width:${sc/tot*100}%;background:var(--cash)"></span><span style="width:${se/tot*100}%;background:var(--etf)"></span>` : '';
+  $('#bar').innerHTML = tot>0 ? `<span style="width:${sb/tot*100}%;background:var(--accent)"></span><span style="width:${se/tot*100}%;background:var(--etf)"></span><span style="width:${sc/tot*100}%;background:var(--cash)"></span>` : '';
   $('#bar').style.display = tot>0 ? 'flex':'none';
   let h='';
   if(!rows.length){
     h=`<div class="empty">Ei vielä tilejä.<br>Lisää ensin pankkitilisi ja ETF-rahastosi, sitten voit kirjata niille siirtoja.<br><br>Onko sinulla varmuuskopio? Tuo se oikean yläkulman ⚙-valikosta.</div>`;
   } else {
     if(bank.length){ h+='<h2>Pankkitilit</h2>'+bank.map(r=>cardBank(r,'var(--accent)')).join(''); }
-    if(cash.length){ h+='<h2>Käteinen</h2>'+cash.map(r=>cardBank(r,'var(--cash)')).join(''); }
     if(etf.length){ h+='<h2>Rahastot</h2>'+etf.map(cardEtf).join(''); }
+    if(cash.length){ h+='<h2>Käteinen</h2>'+cash.map(r=>cardBank(r,'var(--cash)')).join(''); }
   }
   $('#lists').innerHTML=h;
   $('#addAccBtn').hidden=!writable;
@@ -324,9 +324,20 @@ function openPriceForm(acc){
   });
 }
 
+const grp=k=>k==='etf'?'etf':k==='cash'?'cash':'bank';
+function siblings(id){ const a=accounts.find(x=>x.id===id); return a?accounts.filter(x=>grp(x.kind)===grp(a.kind)):[]; }
+function moveAccount(id,dir){
+  const list=siblings(id), i=list.findIndex(x=>x.id===id), j=i+dir;
+  if(i<0||j<0||j>=list.length) return;
+  // Annetaan osion tileille järjestysnumerot nykyisessä järjestyksessä ja vaihdetaan kahden paikkaa.
+  const base=Math.min(...list.map(x=>Number(x.order)||0));
+  [list[i],list[j]]=[list[j],list[i]];
+  list.forEach((x,k)=>{ if(store.accounts[x.id]) store.accounts[x.id].order=base+k; });
+  persist(); refresh(); openDetail(id);
+}
 function openDetail(id){
   const r=calc().find(x=>x.id===id); if(!r) return;
-  const etf=r.kind==='etf';
+  const etf=r.kind==='etf', sib=siblings(id), pos=sib.findIndex(x=>x.id===id);
   const hist=r.list.length?`<div class="hist">${r.list.map(e=>`<div><div><div>${esc(e.note||(e.amount>=0?(etf?'Osto':'Talletus'):(etf?'Myynti':'Nosto')))}</div><div class="d">${fdate(e.date)}${etf&&e.units?` · ${e.units>0?'+':''}${fmtN.format(e.units)} kpl`:''}${e.fee?` · kulut ${fmt.format(e.fee)}`:''}${etf&&e.payAccountId&&accounts.find(x=>x.id===e.payAccountId)?` · ${e.amount>=0?'tililtä':'tilille'} ${esc(accounts.find(x=>x.id===e.payAccountId).name)}`:''}</div></div>
      <div style="display:flex;align-items:center"><span class="${e.amount<0?'neg':''}" style="font-variant-numeric:tabular-nums">${e.amount>0?'+':''}${fmt.format(e.amount)}</span>${writable?`<button class="x" data-del="${e.id}" aria-label="Poista kirjaus">×</button>`:''}</div></div>`).join('')}</div>`
     :'<p class="hint" style="margin-top:14px">Ei kirjauksia.</p>';
@@ -335,12 +346,14 @@ function openDetail(id){
   ${writable?`<div class="actions"><button class="btn primary" id="dAdd">+ Kirjaa siirto</button>${etf?'<button class="btn" id="dPrice">Päivitä kurssi</button>':''}</div>`:''}
   ${hist}
   <div id="delConfirm"></div>
+  ${writable&&sib.length>1?`<div class="actions" style="margin-top:12px"><button class="btn" id="dUp" ${pos===0?'disabled':''}>↑ Siirrä ylös</button><button class="btn" id="dDown" ${pos===sib.length-1?'disabled':''}>↓ Siirrä alas</button></div>`:''}
   ${writable?`<div class="actions" style="margin-top:12px"><button class="btn ghost" id="dEdit">Muokkaa</button><button class="btn danger" id="dDel">Poista tili</button></div>`:''}`,
   ()=>{
     if(!writable) return;
     $('#dAdd').onclick=()=>openEntryForm(r.id);
     if(etf) $('#dPrice').onclick=()=>openPriceForm(r);
     $('#dEdit').onclick=()=>openAccountForm(r);
+    if($('#dUp')){ $('#dUp').onclick=()=>moveAccount(id,-1); $('#dDown').onclick=()=>moveAccount(id,1); }
     document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{
       const eid=b.dataset.del, ent=entries.find(x=>x.id===eid);
       const pair=ent&&ent.linkId?entries.filter(x=>x.linkId===ent.linkId&&x.id!==eid):[];
