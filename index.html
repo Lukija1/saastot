@@ -17,7 +17,7 @@
 :root{
   color-scheme:dark;
   --bg:#0c1a2a; --card:rgba(20,40,62,.72); --ink:#eaf2fa; --muted:#8fa6bd; --line:rgba(140,185,230,.16);
-  --accent:#5aaee8; --accent-soft:rgba(90,174,232,.16); --etf:#7fd6cf; --etf-soft:rgba(127,214,207,.14);
+  --accent:#5aaee8; --cash:#e3c27e; --accent-soft:rgba(90,174,232,.16); --etf:#7fd6cf; --etf-soft:rgba(127,214,207,.14);
   --pos:#6fd49a; --neg:#ff8f87; --shadow:0 6px 24px rgba(0,8,20,.35);
   --field:rgba(8,20,34,.7);
 }
@@ -129,18 +129,19 @@ function setStatus(t, err){ const s=$('#status'); s.textContent=t||''; s.classNa
 
 function calc(){
   const per={};
-  for(const a of accounts) per[a.id]={amount:0,units:0,list:[]};
-  for(const e of entries){ const p=per[e.accountId]; if(!p) continue; p.amount+=Number(e.amount)||0; p.units+=Number(e.units)||0; p.list.push(e); }
+  for(const a of accounts) per[a.id]={amount:0,units:0,fee:0,list:[]};
+  for(const e of entries){ const p=per[e.accountId]; if(!p) continue; p.amount+=Number(e.amount)||0; p.units+=Number(e.units)||0; p.fee+=Number(e.fee)||0; p.list.push(e); }
   for(const id in per) per[id].list.sort((x,y)=>(y.date||'').localeCompare(x.date||'')||(y.createdAt||0)-(x.createdAt||0));
   const out=accounts.map(a=>{
     const p=per[a.id];
     if(a.kind==='etf'){
       const pr=prices[priceKey(a)];
       const price=pr?Number(pr.price):NaN;
-      const value=isFinite(price)?p.units*price:p.amount;
+      const invested=p.amount+p.fee; // kulut kuuluvat hankintamenoon
+      const value=isFinite(price)?p.units*price:invested;
       const prev=pr&&Number(pr.prevPrice);
       const day=isFinite(price)&&prev>0&&p.units?p.units*(price-prev):null;
-      return {...a, units:p.units, invested:p.amount, price, priceDate:pr&&pr.date, value, gain:isFinite(price)?value-p.amount:null,
+      return {...a, units:p.units, invested, fees:p.fee, price, priceDate:pr&&pr.date, value, gain:isFinite(price)?value-invested:null,
         day, dayPct:day!=null?(price/prev-1)*100:null, list:p.list};
     }
     return {...a, value:p.amount, list:p.list};
@@ -151,20 +152,21 @@ function calc(){
 function render(){
   if(!(loaded.a&&loaded.e&&loaded.p)) return;
   const rows=calc();
-  const bank=rows.filter(r=>r.kind!=='etf'), etf=rows.filter(r=>r.kind==='etf');
-  const sb=bank.reduce((s,r)=>s+r.value,0), se=etf.reduce((s,r)=>s+r.value,0), tot=sb+se;
+  const bank=rows.filter(r=>r.kind!=='etf'&&r.kind!=='cash'), cash=rows.filter(r=>r.kind==='cash'), etf=rows.filter(r=>r.kind==='etf');
+  const sum=a=>a.reduce((s,r)=>s+r.value,0), sb=sum(bank), sc=sum(cash), se=sum(etf), tot=sb+sc+se;
   $('#total').textContent=fmt.format(tot);
   const dayRows=etf.filter(r=>r.day!=null), dayTot=dayRows.reduce((s,r)=>s+r.day,0);
   const dayDates=[...new Set(dayRows.map(r=>r.priceDate))];
-  $('#split').innerHTML = rows.length ? `<span>Tilit <b>${fmt.format(sb)}</b></span><span>Rahastot <b>${fmt.format(se)}</b></span>`+
+  $('#split').innerHTML = rows.length ? `<span>Tilit <b>${fmt.format(sb)}</b></span>${cash.length?`<span>Käteinen <b>${fmt.format(sc)}</b></span>`:''}<span>Rahastot <b>${fmt.format(se)}</b></span>`+
     (dayRows.length?`<span>Päivämuutos${dayDates.length===1?' '+fdate(dayDates[0]).replace(/\d{4}$/,''):''} <b class="${dayTot>=0?'pos':'neg'}">${dayTot>=0?'+':''}${fmt.format(dayTot)}</b></span>`:'') : '';
-  $('#bar').innerHTML = tot>0 ? `<span style="width:${sb/tot*100}%;background:var(--accent)"></span><span style="width:${se/tot*100}%;background:var(--etf)"></span>` : '';
+  $('#bar').innerHTML = tot>0 ? `<span style="width:${sb/tot*100}%;background:var(--accent)"></span><span style="width:${sc/tot*100}%;background:var(--cash)"></span><span style="width:${se/tot*100}%;background:var(--etf)"></span>` : '';
   $('#bar').style.display = tot>0 ? 'flex':'none';
   let h='';
   if(!rows.length){
     h=`<div class="empty">Ei vielä tilejä.<br>Lisää ensin pankkitilisi ja ETF-rahastosi, sitten voit kirjata niille siirtoja.<br><br>Onko sinulla varmuuskopio? Tuo se oikean yläkulman ⚙-valikosta.</div>`;
   } else {
-    if(bank.length){ h+='<h2>Pankkitilit</h2>'+bank.map(cardBank).join(''); }
+    if(bank.length){ h+='<h2>Pankkitilit</h2>'+bank.map(r=>cardBank(r,'var(--accent)')).join(''); }
+    if(cash.length){ h+='<h2>Käteinen</h2>'+cash.map(r=>cardBank(r,'var(--cash)')).join(''); }
     if(etf.length){ h+='<h2>Rahastot</h2>'+etf.map(cardEtf).join(''); }
   }
   $('#lists').innerHTML=h;
@@ -172,9 +174,9 @@ function render(){
   $('#fab').hidden=!writable||!rows.length;
   document.querySelectorAll('[data-acc]').forEach(b=>b.onclick=()=>openDetail(b.dataset.acc));
 }
-function cardBank(r){
+function cardBank(r,color){
   const last=r.list[0];
-  return `<button class="card" data-acc="${r.id}"><div><div class="name"><span class="dot" style="background:var(--accent)"></span>${esc(r.name)}</div>
+  return `<button class="card" data-acc="${r.id}"><div><div class="name"><span class="dot" style="background:${color}"></span>${esc(r.name)}</div>
   <div class="sub">${last?'Viimeisin: '+fdate(last.date):'Ei kirjauksia'}</div></div>
   <div><div class="val">${fmt.format(r.value)}</div></div></button>`;
 }
@@ -206,8 +208,8 @@ async function guarded(btn, fn){
 function openAccountForm(acc){
   const a=acc||{kind:'bank',name:'',ticker:''};
   openSheet(`<h3>${acc?'Muokkaa':'Uusi tili tai rahasto'}</h3><p class="hint">${acc?'':'Pankkitilin saldo on kirjausten summa. Rahaston arvo on osuuksien määrä × kurssi.'}</p>
-  ${acc?'':seg('kind',[['bank','Pankkitili'],['etf','ETF-rahasto']],a.kind)}
-  <div class="field"><label>Nimi</label><input id="fName" value="${esc(a.name)}" placeholder="esim. Säästötili / iShares World"></div>
+  ${acc?(a.kind==='etf'?'':seg('kind',[['bank','Pankkitili'],['cash','Käteinen']],a.kind)):seg('kind',[['bank','Pankkitili'],['cash','Käteinen'],['etf','ETF-rahasto']],a.kind)}
+  <div class="field"><label>Nimi</label><input id="fName" value="${esc(a.name)}" placeholder="esim. Säästötili / Arvo-osuustilin käteinen"></div>
   <div class="field" id="tickWrap" ${a.kind==='etf'?'':'hidden'}><label>Kaupankäyntitunnus (vapaaehtoinen)</label><input id="fTick" value="${esc(a.ticker||'')}" placeholder="esim. IWDA.AS" autocapitalize="characters"></div>
   ${acc?'':`<div class="field" id="startWrap"><label id="startLbl">Nykyinen saldo (€)</label><input id="fStart" inputmode="decimal" placeholder="0,00"></div>
   <div class="row" id="etfStart" hidden><div class="field"><label>Osuuksia nyt (kpl)</label><input id="fUnits" inputmode="decimal"></div><div class="field"><label>Kurssi nyt (€)</label><input id="fPrice" inputmode="decimal"></div></div>`}
@@ -215,13 +217,14 @@ function openAccountForm(acc){
   <div class="actions"><button class="btn ghost" id="cancel">Peruuta</button><button class="btn primary" id="save">Tallenna</button></div>`,
   ()=>{
     let kind=a.kind;
+    if(acc&&a.kind!=='etf') bindSeg('kind',v=>{ kind=v; });
     if(!acc){ bindSeg('kind',v=>{ kind=v; $('#tickWrap').hidden=v!=='etf'; $('#etfStart').hidden=v!=='etf'; $('#startLbl').textContent=v==='etf'?'Tähän mennessä sijoitettu (€)':'Nykyinen saldo (€)'; }); }
     $('#cancel').onclick=closeSheet;
     $('#save').onclick=e=>{
       const name=$('#fName').value.trim(); if(!name){ $('#formerr').textContent='Anna nimi.'; return; }
       const ticker=kind==='etf'?$('#fTick').value.trim().toUpperCase():'';
       guarded(e.target, async()=>{
-        if(acc){ await db.collection('accounts').doc(acc.id).update({name,ticker}); return; }
+        if(acc){ await db.collection('accounts').doc(acc.id).update(a.kind==='etf'?{name,ticker}:{name,kind}); return; }
         const ref=db.collection('accounts').doc();
         await ref.set({name,kind,ticker,order:Date.now(),createdAt:Date.now()});
         const start=num($('#fStart').value), units=num($('#fUnits')?.value), price=num($('#fPrice')?.value);
@@ -249,11 +252,23 @@ function openEntryForm(accId){
     const body=()=>{
       if(acc.kind==='etf'){
         mode='buy';
+        const payOpts=calc().filter(r=>r.kind!=='etf');
+        const lastPay=payOpts.some(r=>r.id===store.payAcc)?store.payAcc:'';
         $('#eBody').innerHTML=seg('m',[['buy','Osto'],['sell','Myynti']],'buy')+
-        `<div class="row"><div class="field"><label>Summa (€)</label><input id="eAmt" inputmode="decimal" placeholder="0,00"></div><div class="field"><label>Osuuksia (kpl)</label><input id="eUnits" inputmode="decimal" placeholder="0"></div></div>
+        `<div class="row"><div class="field"><label>Kauppasumma (€)</label><input id="eAmt" inputmode="decimal" placeholder="0,00"></div><div class="field"><label>Osuuksia (kpl)</label><input id="eUnits" inputmode="decimal" placeholder="0"></div></div>
+         <div class="row"><div class="field"><label>Kulut (€)</label><input id="eFee" inputmode="decimal" placeholder="0,00"></div>
+         <div class="field"><label id="ePayLbl">Raha tililtä</label><select id="ePay"><option value="">Ei mitään</option>${payOpts.map(r=>`<option value="${r.id}" ${r.id===lastPay?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div></div>
+         <p class="hint" id="ePaySum" style="margin:-4px 0 12px"></p>
          <div class="field"><label>Päivä</label><input id="eDate" type="date" value="${today()}"></div>
          <div class="field"><label>Muistiinpano</label><input id="eNote" placeholder="vapaaehtoinen"></div>`;
-        bindSeg('m',v=>mode=v);
+        const upd=()=>{ const amt=num($('#eAmt').value), fee=num($('#eFee').value)||0, pid=$('#ePay').value;
+          $('#ePayLbl').textContent=mode==='sell'?'Raha tilille':'Raha tililtä';
+          const pa=payOpts.find(r=>r.id===pid);
+          $('#ePaySum').textContent = pa&&isFinite(amt) ? (mode==='sell'
+            ? `Tilille ${pa.name} lisätään ${fmt.format(Math.abs(amt)-fee)}.`
+            : `Tililtä ${pa.name} vähennetään ${fmt.format(Math.abs(amt)+fee)}.`) : ''; };
+        bindSeg('m',v=>{ mode=v; upd(); });
+        ['eAmt','eFee'].forEach(i=>$('#'+i).oninput=upd); $('#ePay').onchange=upd;
       } else {
         mode='in';
         $('#eBody').innerHTML=seg('m',[['in','Talletus'],['out','Nosto'],['set','Aseta saldo']],'in')+
@@ -274,7 +289,19 @@ function openEntryForm(accId){
       if(acc.kind==='etf'){
         const u=num($('#eUnits').value);
         if(!isFinite(u)||u<=0){ $('#formerr').textContent='Anna osuuksien määrä.'; return; }
-        const s=mode==='sell'?-1:1; doc.amount=s*Math.abs(amt); doc.units=s*u;
+        const fee=$('#eFee').value.trim()===''?0:num($('#eFee').value);
+        if(!isFinite(fee)||fee<0){ $('#formerr').textContent='Tarkista kulut.'; return; }
+        const s=mode==='sell'?-1:1; doc.amount=s*Math.abs(amt); doc.units=s*u; if(fee) doc.fee=fee;
+        const pid=$('#ePay').value;
+        if(pid){
+          const pa=calc().find(r=>r.id===pid);
+          const link=newId(); doc.linkId=link; doc.payAccountId=pid;
+          const cashDoc={accountId:pid, amount:Math.round(-(doc.amount+fee)*100)/100, date, linkId:link, createdAt:Date.now(),
+            note:`${mode==='sell'?'Myynti':'Osto'}: ${acc.name}${fee?` (kulut ${fmt.format(fee)})`:''}`};
+          store.payAcc=pid;
+          guarded(e.target, async()=>{ await db.collection('entries').add(doc); await db.collection('entries').add(cashDoc); });
+          return;
+        }
       } else if(mode==='set'){
         doc.amount=Math.round((amt-acc.value)*100)/100; doc.note=note||'Saldon korjaus';
         if(doc.amount===0){ closeSheet(); return; }
@@ -300,11 +327,11 @@ function openPriceForm(acc){
 function openDetail(id){
   const r=calc().find(x=>x.id===id); if(!r) return;
   const etf=r.kind==='etf';
-  const hist=r.list.length?`<div class="hist">${r.list.map(e=>`<div><div><div>${esc(e.note||(e.amount>=0?(etf?'Osto':'Talletus'):(etf?'Myynti':'Nosto')))}</div><div class="d">${fdate(e.date)}${etf&&e.units?` · ${e.units>0?'+':''}${fmtN.format(e.units)} kpl`:''}</div></div>
+  const hist=r.list.length?`<div class="hist">${r.list.map(e=>`<div><div><div>${esc(e.note||(e.amount>=0?(etf?'Osto':'Talletus'):(etf?'Myynti':'Nosto')))}</div><div class="d">${fdate(e.date)}${etf&&e.units?` · ${e.units>0?'+':''}${fmtN.format(e.units)} kpl`:''}${e.fee?` · kulut ${fmt.format(e.fee)}`:''}${etf&&e.payAccountId&&accounts.find(x=>x.id===e.payAccountId)?` · ${e.amount>=0?'tililtä':'tilille'} ${esc(accounts.find(x=>x.id===e.payAccountId).name)}`:''}</div></div>
      <div style="display:flex;align-items:center"><span class="${e.amount<0?'neg':''}" style="font-variant-numeric:tabular-nums">${e.amount>0?'+':''}${fmt.format(e.amount)}</span>${writable?`<button class="x" data-del="${e.id}" aria-label="Poista kirjaus">×</button>`:''}</div></div>`).join('')}</div>`
     :'<p class="hint" style="margin-top:14px">Ei kirjauksia.</p>';
-  const info = etf ? `<p class="hint">${fmtN.format(r.units)} kpl · sijoitettu ${fmt.format(r.invested)}${r.gain!=null?` · <span class="${r.gain>=0?'pos':'neg'}">${r.gain>=0?'+':''}${fmt.format(r.gain)}</span>`:''}</p>` : '';
-  openSheet(`<div class="label">${etf?'ETF-rahasto':'Pankkitili'}</div><h3>${esc(r.name)}</h3><div class="big">${fmt.format(r.value)}</div>${info}
+  const info = etf ? `<p class="hint">${fmtN.format(r.units)} kpl · sijoitettu ${fmt.format(r.invested)}${r.fees?` (sis. kulut ${fmt.format(r.fees)})`:''}${r.gain!=null?` · <span class="${r.gain>=0?'pos':'neg'}">${r.gain>=0?'+':''}${fmt.format(r.gain)}</span>`:''}</p>` : '';
+  openSheet(`<div class="label">${etf?'ETF-rahasto':r.kind==='cash'?'Käteinen':'Pankkitili'}</div><h3>${esc(r.name)}</h3><div class="big">${fmt.format(r.value)}</div>${info}
   ${writable?`<div class="actions"><button class="btn primary" id="dAdd">+ Kirjaa siirto</button>${etf?'<button class="btn" id="dPrice">Päivitä kurssi</button>':''}</div>`:''}
   ${hist}
   <div id="delConfirm"></div>
@@ -315,10 +342,12 @@ function openDetail(id){
     if(etf) $('#dPrice').onclick=()=>openPriceForm(r);
     $('#dEdit').onclick=()=>openAccountForm(r);
     document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{
-      const eid=b.dataset.del;
-      $('#delConfirm').innerHTML=`<div class="confirm">Poistetaanko tämä kirjaus?<div class="actions"><button class="btn ghost" id="cNo">Ei</button><button class="btn danger" id="cYes">Poista</button></div></div>`;
+      const eid=b.dataset.del, ent=entries.find(x=>x.id===eid);
+      const pair=ent&&ent.linkId?entries.filter(x=>x.linkId===ent.linkId&&x.id!==eid):[];
+      const other=pair.map(x=>accounts.find(a=>a.id===x.accountId)).filter(Boolean).map(a=>esc(a.name));
+      $('#delConfirm').innerHTML=`<div class="confirm">Poistetaanko tämä kirjaus?${other.length?` Myös siihen liittyvä kirjaus tililtä ${other.join(', ')} poistetaan.`:''}<div class="actions"><button class="btn ghost" id="cNo">Ei</button><button class="btn danger" id="cYes">Poista</button></div></div>`;
       $('#cNo').onclick=()=>$('#delConfirm').innerHTML='';
-      $('#cYes').onclick=async()=>{ try{ await db.collection('entries').doc(eid).delete(); }catch(e){} openDetail(id); };
+      $('#cYes').onclick=async()=>{ try{ await db.collection('entries').doc(eid).delete(); for(const x of pair) await db.collection('entries').doc(x.id).delete(); }catch(e){} openDetail(id); };
     });
     $('#dDel').onclick=()=>{
       $('#delConfirm').innerHTML=`<div class="confirm">Poistetaanko ${esc(r.name)} ja sen ${r.list.length} kirjausta pysyvästi?<div class="actions"><button class="btn ghost" id="cNo">Ei</button><button class="btn danger" id="cYes">Poista</button></div></div>`;
@@ -334,7 +363,7 @@ $('#fab').onclick=()=>openEntryForm();
 /* ---------- data (tallennetaan vain tähän laitteeseen) ---------- */
 const KEY='saastot-v1';
 let store={accounts:{},entries:{},prices:{},lastBackup:null}, remote={}, remoteAt=0;
-function loadStore(){ try{ const t=localStorage.getItem(KEY); if(t){ const d=JSON.parse(t); store={accounts:d.accounts||{},entries:d.entries||{},prices:d.prices||{},lastBackup:d.lastBackup||null}; } }catch(e){ setStatus('Tietojen lukeminen epäonnistui.',true); } }
+function loadStore(){ try{ const t=localStorage.getItem(KEY); if(t){ const d=JSON.parse(t); store={accounts:d.accounts||{},entries:d.entries||{},prices:d.prices||{},lastBackup:d.lastBackup||null,payAcc:d.payAcc||''}; } }catch(e){ setStatus('Tietojen lukeminen epäonnistui.',true); } }
 function persist(){ try{ localStorage.setItem(KEY,JSON.stringify(store)); }catch(e){ setStatus('Tallennus laitteeseen epäonnistui.',true); throw {code:'unavailable'}; } }
 function newId(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
 function refresh(){
